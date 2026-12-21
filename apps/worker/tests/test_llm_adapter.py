@@ -77,3 +77,29 @@ def test_missing_key_fails_fast(monkeypatch):
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     with pytest.raises(RuntimeError, match="GEMINI_API_KEY"):
         GeminiLLM(api_key=None)
+
+
+async def test_gemini_rotates_to_fallback_model_on_429_and_503():
+    from types import SimpleNamespace
+    from crm_agent.llm import GeminiLLM, Message
+
+    llm = GeminiLLM(
+        api_key="test-key",
+        model="m-primary",
+        fallback_models=("m-primary", "m-second", "m-third"),
+    )
+    tried: list[str] = []
+
+    async def fake_generate(*, model, contents, config):
+        tried.append(model)
+        if model == "m-primary":
+            raise RuntimeError("429 RESOURCE_EXHAUSTED")
+        if model == "m-second":
+            raise RuntimeError("503 UNAVAILABLE")
+        return SimpleNamespace(candidates=[], function_calls=[], text="Fallback worked")
+
+    llm._client = SimpleNamespace(aio=SimpleNamespace(models=SimpleNamespace(generate_content=fake_generate)))
+    res = await llm.generate("sys", [Message(role="user", text="hi")], [])
+    assert tried == ["m-primary", "m-second", "m-third"]
+    assert res.text == "Fallback worked"
+    assert llm.model == "m-third"
