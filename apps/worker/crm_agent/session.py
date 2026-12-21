@@ -18,6 +18,7 @@ GREETING_PROMPT = (
     "The user just connected. Greet them in one short sentence and offer two options: "
     "create a contact, or move an opportunity to another pipeline stage."
 )
+AUDIO_PROMPT = "The user sent a voice message. Record their exact words, then respond naturally."
 
 
 class LiveSession:
@@ -74,8 +75,7 @@ class LiveSession:
             if greet:
                 prompt: str | None = GREETING_PROMPT
             elif audio is not None:
-                prompt = user_text or "Listen to the user's voice message and respond naturally."
-                self.transcript.append({"role": "user", "text": "(voice message)", "ts": time.time()})
+                prompt = user_text or AUDIO_PROMPT
             else:
                 prompt = user_text or ""
                 self.transcript.append({"role": "user", "text": user_text, "ts": time.time()})
@@ -83,10 +83,18 @@ class LiveSession:
                 prompt = f"{self._pending_note}\n{prompt or ''}".strip()
                 self._pending_note = None
             turn = await self.agent.respond(user_text=prompt, audio=audio)
+            heard = None
+            for step in reversed(turn.trace):
+                if step["tool"] == "record_user_words":
+                    heard = str(step["args"].get("text", "")).strip() or None
+                    break
+            if audio is not None:
+                self.transcript.append({"role": "user", "text": heard or "(unclear audio)", "ts": time.time()})
             self.transcript.append({"role": "agent", "text": turn.text, "ts": time.time()})
             return {
                 "type": "agent_text",
                 "text": turn.text,
+                "heard": heard,
                 "tools": [step["tool"] for step in turn.trace],
                 "state": self.engine.summary(),
             }

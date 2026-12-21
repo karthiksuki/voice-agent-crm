@@ -26,6 +26,8 @@ Workflows you can run:
   then set record_id to the opportunity the user means, and target_stage to the stage name.
 
 Rules:
+0. If the user's message is audio, FIRST call record_user_words with the exact words the user said,
+   verbatim, then continue as normal. Never invent words the user did not say.
 1. Start the workflow with start_workflow as soon as the user picks one.
 2. Ask for one missing detail at a time. If a name is ambiguous, ask instead of guessing.
 3. Before saving, call review_draft, read the values back to the user, and ask them to confirm.
@@ -38,6 +40,15 @@ Rules:
 """
 
 TOOL_SPECS: list[dict[str, Any]] = [
+    {
+        "name": "record_user_words",
+        "description": "Record the exact words the user just spoke (verbatim transcription of their audio).",
+        "parameters": {
+            "type": "object",
+            "properties": {"text": {"type": "string"}},
+            "required": ["text"],
+        },
+    },
     {
         "name": "start_workflow",
         "description": "Begin a workflow. Clears any draft from a previous workflow.",
@@ -201,6 +212,10 @@ class ToolDispatcher:
 
     async def _tool_get_status(self) -> dict[str, Any]:
         return self.engine.summary()
+
+    async def _tool_record_user_words(self, text: str) -> dict[str, Any]:
+        # Pure bookkeeping: the session reads the words back from the trace for the chat log.
+        return {"ok": True, "recorded": text.strip()}
 
 
 @dataclass

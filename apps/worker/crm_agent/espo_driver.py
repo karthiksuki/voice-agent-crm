@@ -346,15 +346,18 @@ class EspoDriver:
     async def list_opportunity_cards(self, limit: int = 10) -> list[dict[str, str]]:
         """Return ``[{"id", "name"}]`` for visible opportunities, so the agent can match spoken names."""
         await self.navigate("Opportunity/list")
-        cards = await self._page().eval_on_selector_all(
+        links = await self._page().eval_on_selector_all(
             'a[href^="#Opportunity/view/"]',
-            "els => els.map(e => ({href: e.getAttribute('href'), text: (e.innerText || '').trim()}))",
+            "els => els.map(e => ({href: e.getAttribute('href'), title: e.getAttribute('title') || '', text: (e.innerText || '').trim()}))",
         )
         seen: dict[str, str] = {}
-        for card in cards:
-            record_id = parse_record_id(card["href"], "Opportunity")
-            if record_id and record_id not in seen:
-                seen[record_id] = card["text"].split("\n")[0].strip()
+        for link in links:
+            record_id = parse_record_id(link["href"], "Opportunity")
+            # Kanban cards carry the name in the link title; the "View" action link has no name.
+            name = (link["title"] or link["text"]).strip()
+            if not record_id or not name or name.lower() == "view" or record_id in seen:
+                continue
+            seen[record_id] = name
             if len(seen) >= limit:
                 break
         return [{"id": rid, "name": name} for rid, name in seen.items()]
