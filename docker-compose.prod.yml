@@ -1,0 +1,40 @@
+# Production VM stack with automatic Let's Encrypt HTTPS via Caddy.
+# Usage on any Linux VM (e.g. Oracle Cloud Always-Free ARM/AMD):
+#   DOMAIN=<your-vm-ip>.sslip.io docker compose -f docker-compose.prod.yml up -d --build
+services:
+  agent:
+    build: .
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      PORT: 8000
+      MAX_SEATS: ${MAX_SEATS:-3}
+      IDLE_TIMEOUT_S: ${IDLE_TIMEOUT_S:-120}
+      MAX_SESSION_S: ${MAX_SESSION_S:-600}
+    shm_size: "2gb"
+    init: true
+    restart: unless-stopped
+    volumes:
+      - sessions:/data/sessions
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      DOMAIN: ${DOMAIN:?Set DOMAIN to your hostname or <vm-ip>.sslip.io}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - agent
+
+volumes:
+  sessions:
+  caddy_data:
+  caddy_config:
