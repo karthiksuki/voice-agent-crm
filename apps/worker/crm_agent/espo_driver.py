@@ -8,6 +8,7 @@ and read values back after every write.
 from __future__ import annotations
 
 import asyncio
+import os
 import re
 from typing import Any, Callable
 
@@ -76,7 +77,9 @@ class EspoDriver:
 
     async def start(self) -> None:
         self._pw = await async_playwright().start()
-        self._browser = await self._pw.chromium.launch(headless=self.headless)
+        # Containers usually lack the user namespaces Chromium's sandbox needs.
+        args = ["--no-sandbox"] if os.environ.get("CHROMIUM_NO_SANDBOX") == "1" else []
+        self._browser = await self._pw.chromium.launch(headless=self.headless, args=args)
         self._context = await self._browser.new_context(
             viewport={"width": 1280, "height": 800}
         )
