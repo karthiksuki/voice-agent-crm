@@ -44,13 +44,33 @@ class LLM(Protocol):
     ) -> LLMResponse: ...
 
 
-DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
+DEFAULT_GEMINI_MODEL = "gemini-3.1-flash-lite"
+FALLBACK_GEMINI_MODELS: tuple[str, ...] = (
+    "gemini-3.1-flash-lite",
+    "gemini-3.5-flash-lite",
+    "gemini-3.5-flash",
+    "gemini-3.6-flash",
+)
+
+
+def _is_retryable_model_error(exc: Exception) -> bool:
+    """True for rate-limit (429) or transient overload (503/500) errors."""
+    code = getattr(exc, "code", None)
+    if code in (429, 500, 503):
+        return True
+    msg = str(exc)
+    return any(tok in msg for tok in ("429", "RESOURCE_EXHAUSTED", "503", "UNAVAILABLE"))
 
 
 class GeminiLLM:
     """Gemini via google-genai. Requires GEMINI_API_KEY (free key from AI Studio)."""
 
-    def __init__(self, api_key: str | None = None, model: str | None = None) -> None:
+    def __init__(
+        self,
+        api_key: str | None = None,
+        model: str | None = None,
+        fallback_models: tuple[str, ...] | None = None,
+    ) -> None:
         from google import genai
         from google.genai import types
 
@@ -59,7 +79,11 @@ class GeminiLLM:
         if not key:
             raise RuntimeError("GEMINI_API_KEY is not set (get a free key at aistudio.google.com)")
         self._client = genai.Client(api_key=key)
-        self.model = model or os.environ.get("GEMINI_MODEL", DEFAULT_GEMINI_MODEL)
+        primary = model or os.environ.get("GEMINI_MODEL", DEFAULT_GEMINI_MODEL)
+        extras = fallback_models if fallback_models is not None else FALLBACK_GEMINI_MODELS
+        # Deduplicate while keeping the configured primary model first.
+        self.models: list[str] = list(dict.fromkeys([primary, *extras]))
+        self.model = self.models[0]
 
     def _to_contents(self, messages: list[Message]) -> list[Any]:
         t = self._types
@@ -107,11 +131,28 @@ class GeminiLLM:
             tools=[t.Tool(function_declarations=declarations)],
             temperature=0.3,
         )
-        response = await self._client.aio.models.generate_content(
-            model=self.model,
-            contents=self._to_contents(messages),
-            config=config,
-        )
+        contents = self._to_contents(messages)
+        # Try the active model first, then rotate through fallbacks on 429/503.
+        start = self.models.index(self.model) if self.model in self.models else 0
+        order = self.models[start:] + self.models[:start]
+        last_err: Exception | None = None
+        response = None
+        for candidate_model in order:
+            try:
+                response = await self._client.aio.models.generate_content(
+                    model=candidate_model,
+                    contents=contents,
+                    config=config,
+                )
+                self.model = candidate_model
+                break
+            except Exception as exc:
+                last_err = exc
+                if not _is_retryable_model_error(exc):
+                    raise
+        if response is None:
+            assert last_err is not None
+            raise last_err
         candidate = response.candidates[0].content if response.candidates else None
         calls = [
             ToolCall(name=c.name, args=dict(c.args or {}))

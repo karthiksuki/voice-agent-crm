@@ -12,7 +12,7 @@ services:
       - key: GEMINI_API_KEY
         sync: false
       - key: GEMINI_MODEL
-        value: gemini-3.5-flash-lite
+        value: gemini-3.1-flash-lite
       # Free instance has ~512 MB RAM; one Chromium seat keeps it stable.
       - key: MAX_SEATS
         value: "1"
