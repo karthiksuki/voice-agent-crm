@@ -1,81 +1,12 @@
 """Offline agent tests: scripted LLM + fake CRM. No browser, no network."""
 
 import asyncio
-from typing import Any, Callable
 
 from crm_agent.agent import AgentSession, ToolDispatcher
 from crm_agent.interruption import TurnController
-from crm_agent.llm import LLMResponse, Message, ToolCall
-from crm_agent.results import ActionResult
 from crm_agent.workflow import Phase, WorkflowEngine
 
-ArgsSpec = dict[str, Any] | Callable[[list[Message]], dict[str, Any]]
-
-
-def tool_result(messages: list[Message], name: str) -> dict[str, Any]:
-    """Latest result of a named tool call, so scripted steps can use real tokens."""
-    for msg in reversed(messages):
-        for result_name, result in msg.tool_results:
-            if result_name == name:
-                return result
-    raise AssertionError(f"no result yet for {name}")
-
-
-class ScriptedToolLLM:
-    """Each step is ("tool", name, args_or_fn) or ("say", text). One step per model call."""
-
-    def __init__(self, *steps: tuple) -> None:
-        self.steps = list(steps)
-
-    async def generate(self, system, messages, tools) -> LLMResponse:
-        if not self.steps:
-            return LLMResponse(text="done")
-        step = self.steps.pop(0)
-        if step[0] == "say":
-            return LLMResponse(text=step[1])
-        _, name, args = step
-        resolved = args(messages) if callable(args) else args
-        return LLMResponse(tool_calls=[ToolCall(name=name, args=resolved)])
-
-
-class FakeCRM:
-    def __init__(self, live_override: dict[str, str] | None = None,
-                 cards: list[dict[str, str]] | None = None,
-                 interrupt_during_save: TurnController | None = None) -> None:
-        self.live_override = live_override or {}
-        self.cards = cards or []
-        self.created: list[dict[str, Any]] = []
-        self.moved: list[dict[str, Any]] = []
-        self.interrupt_during_save = interrupt_during_save
-
-    async def list_opportunity_cards(self, limit: int = 10):
-        return self.cards[:limit]
-
-    async def create_contact(self, first_name, last_name, email=None, phone=None,
-                             description=None, guard=None) -> ActionResult:
-        draft = {"first_name": first_name, "last_name": last_name,
-                 "email": email or "", "phone": phone or "", "description": description or ""}
-        live = {**draft, **self.live_override}
-        if guard:
-            problem = guard(live)
-            if problem:
-                return ActionResult(ok=False, action="create_contact", error=problem, before=live)
-        if self.interrupt_during_save:
-            await asyncio.sleep(0)
-            self.interrupt_during_save.interrupt()
-            await asyncio.sleep(0.01)
-        self.created.append(draft)
-        return ActionResult(ok=True, action="create_contact", record_id="c1", url="#Contact/view/c1",
-                            saved=True, before=draft, after={"name": f"{first_name} {last_name}"})
-
-    async def move_opportunity_stage(self, record_id, target_stage, guard=None) -> ActionResult:
-        if guard:
-            problem = guard({"target_stage": target_stage})
-            if problem:
-                return ActionResult(ok=False, action="move_opportunity_stage", error=problem)
-        self.moved.append({"record_id": record_id, "target_stage": target_stage})
-        return ActionResult(ok=True, action="move_opportunity_stage", record_id=record_id,
-                            saved=True, after={"stage": target_stage})
+from tests.fakes import FakeCRM, ScriptedToolLLM, tool_result
 
 
 def build(llm_steps, crm: FakeCRM | None = None, turns: TurnController | None = None):
@@ -127,12 +58,6 @@ async def test_save_without_confirmation_is_refused():
 
 
 async def test_correction_after_review_invalidates_old_token():
-    token_from_review = {}
-
-    def remember_token(m):
-        token_from_review["t"] = tool_result(m, "review_draft")["review_token"]
-        return {"review_token": token_from_review["t"]}
-
     session, engine, crm, _ = build([
         ("tool", "start_workflow", {"workflow": "create_contact"}),
         ("tool", "set_field", {"field": "first_name", "value": "Ada"}),
@@ -142,7 +67,7 @@ async def test_correction_after_review_invalidates_old_token():
         ("tool", "set_field", {"field": "last_name", "value": "Lovelace"}),  # user corrects it
         ("tool", "review_draft", {}),
         ("say", "Corrected to Ada Lovelace. Confirm?"),
-        ("tool", "confirm_draft", remember_token),
+        ("tool", "confirm_draft", lambda m: {"review_token": tool_result(m, "review_draft")["review_token"]}),
         ("tool", "save_draft", {}),
         ("say", "Saved."),
     ])
@@ -239,7 +164,7 @@ async def test_get_status_exposes_ledger_for_grounded_answers():
 
 
 async def test_unknown_tool_and_bad_arguments_return_errors():
-    session, _, _, dispatcher = build([])
+    _, _, _, dispatcher = build([])
     unknown = await dispatcher.dispatch("launch_rocket", {})
     assert unknown["ok"] is False
     bad = await dispatcher.dispatch("set_field", {"nope": 1})

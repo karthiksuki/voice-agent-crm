@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Voice CRM Agent · EspoCRM demo</title>
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+  <header>
+    <div class="brand">Voice CRM Agent <span>· EspoCRM public demo</span></div>
+    <div id="status" class="pill">Not connected</div>
+  </header>
+
+  <main>
+    <section class="stage">
+      <div class="viewport-head">
+        <span id="url" class="url">Waiting for a session</span>
+      </div>
+      <div class="viewport">
+        <img id="frame" alt="Live EspoCRM screen" hidden>
+        <div id="placeholder" class="placeholder">
+          <p>Press <b>Start session</b> to open EspoCRM and talk to the agent.</p>
+          <p class="hint">Use Chrome, and headphones if you want to interrupt the agent by talking.</p>
+        </div>
+      </div>
+    </section>
+
+    <aside class="panel">
+      <div class="controls">
+        <button id="start" class="primary">Start session</button>
+        <button id="end" disabled>End</button>
+        <span id="mic" class="mic">mic off</span>
+      </div>
+
+      <div class="card">
+        <h3>Workflow</h3>
+        <div id="workflow" class="muted">No workflow yet. Ask for a new contact or an opportunity move.</div>
+        <ul id="fields" class="fields"></ul>
+      </div>
+
+      <div class="card grow">
+        <h3>Conversation</h3>
+        <ol id="transcript" class="transcript"></ol>
+        <form id="composer">
+          <input id="text" type="text" placeholder="Type instead of talking" autocomplete="off" disabled>
+          <button type="submit" disabled>Send</button>
+        </form>
+      </div>
+
+      <div class="card">
+        <h3>Audit ledger</h3>
+        <ol id="ledger" class="ledger"></ol>
+      </div>
+    </aside>
+  </main>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
