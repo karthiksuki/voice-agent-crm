@@ -87,6 +87,7 @@ export default function App() {
   const wsRef = useRef<WebSocket | null>(null);
   const listeningRef = useRef(false);
   const speakingRef = useRef<{ text: string; spokenUpTo: number } | null>(null);
+  const ttsEndedAtRef = useRef(0);
   const micLevelRef = useRef(0);
   const stopMicRef = useRef<(() => void) | null>(null);
   const chatEndRef = useRef<HTMLDivElement | null>(null);
@@ -149,6 +150,7 @@ export default function App() {
       utter.onend = utter.onerror = () => {
         if (speakingRef.current?.text === text) {
           speakingRef.current = null;
+          ttsEndedAtRef.current = performance.now();
           setOrbState(restingOrb());
         }
       };
@@ -171,7 +173,13 @@ export default function App() {
     }
     setMicError(null);
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+      });
       const ctx = new AudioContext();
       const analyser = ctx.createAnalyser();
       analyser.fftSize = 512;
@@ -188,11 +196,12 @@ export default function App() {
       let chunks: Blob[] = [];
       let speechStart = 0;
       let lastLoud = 0;
+      let loudFrames = 0;
       let raf = 0;
       let closed = false;
 
       const sendClip = (blob: Blob) => {
-        if (blob.size < 1200) return;
+        if (blob.size < 2500) return;
         const reader = new FileReader();
         reader.onloadend = () => {
           const res = typeof reader.result === "string" ? reader.result : "";
@@ -213,31 +222,42 @@ export default function App() {
         micLevelRef.current = Math.min(1, rms * 6);
 
         const now = performance.now();
-        const isLoud = rms > 0.025;
+        const agentTalking = Boolean(speakingRef.current);
+        const inEchoCooldown = !agentTalking && now - ttsEndedAtRef.current < 450;
 
-        if (isLoud) {
+        // Higher threshold while agent TTS is playing to avoid speaker-echo self-interruption.
+        const threshold = agentTalking ? 0.095 : 0.045;
+        const neededFrames = agentTalking ? 8 : 4;
+
+        if (!inEchoCooldown && rms > threshold) {
+          loudFrames += 1;
           lastLoud = now;
-          if (speakingRef.current) triggerBargeIn();
-          if (!recorder && wsRef.current?.readyState === WebSocket.OPEN) {
-            chunks = [];
-            speechStart = now;
-            const mr = new MediaRecorder(stream, { mimeType });
-            mr.ondataavailable = (ev) => {
-              if (ev.data.size > 0) chunks.push(ev.data);
-            };
-            mr.onstop = () => {
-              const duration = performance.now() - speechStart;
-              const blob = new Blob(chunks, { type: mimeType });
+          if (loudFrames >= neededFrames) {
+            if (agentTalking) triggerBargeIn();
+            if (!recorder && wsRef.current?.readyState === WebSocket.OPEN) {
               chunks = [];
-              if (!closed && duration >= 350) sendClip(blob);
-            };
-            mr.start();
-            recorder = mr;
+              speechStart = now;
+              const mr = new MediaRecorder(stream, { mimeType });
+              mr.ondataavailable = (ev) => {
+                if (ev.data.size > 0) chunks.push(ev.data);
+              };
+              mr.onstop = () => {
+                const duration = performance.now() - speechStart;
+                const blob = new Blob(chunks, { type: mimeType });
+                chunks = [];
+                if (!closed && duration >= 550) sendClip(blob);
+              };
+              mr.start();
+              recorder = mr;
+            }
           }
-        } else if (recorder && now - lastLoud > 1050) {
-          const mr = recorder;
-          recorder = null;
-          if (mr.state !== "inactive") mr.stop();
+        } else {
+          loudFrames = 0;
+          if (recorder && now - lastLoud > 1100) {
+            const mr = recorder;
+            recorder = null;
+            if (mr.state !== "inactive") mr.stop();
+          }
         }
         raf = requestAnimationFrame(loop);
       };
