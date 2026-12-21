@@ -101,6 +101,17 @@ class LiveSession:
             return None
         return await page.screenshot(type="jpeg", quality=60)
 
+    async def click_viewport(self, norm_x: float, norm_y: float) -> None:
+        """Forward a normalized [0, 1] viewport click to the live Playwright page."""
+        page = getattr(self.crm, "page", None)
+        mouse = getattr(page, "mouse", None)
+        if page is None or mouse is None:
+            return
+        vp = getattr(page, "viewport_size", None) or {"width": 1280, "height": 800}
+        x = max(0.0, min(1.0, float(norm_x))) * vp["width"]
+        y = max(0.0, min(1.0, float(norm_y))) * vp["height"]
+        await mouse.click(x, y)
+
     @property
     def current_url(self) -> str:
         page = getattr(self.crm, "page", None)

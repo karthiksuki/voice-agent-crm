@@ -49,7 +49,7 @@ def test_health_ready_and_index(tmp_path):
     assert ready["seats"] == {"max": 2, "active": 0, "queued": 0}
     page = client.get("/")
     assert page.status_code == 200
-    assert "Start session" in page.text
+    assert "EspoCRM" in page.text
     assert client.get("/static/app.js").status_code == 200
 
 
@@ -169,3 +169,14 @@ def test_seat_pool_fifo_and_promotion():
 def test_seat_pool_rejects_zero_seats():
     with pytest.raises(ValueError):
         SeatPool(max_seats=0)
+
+
+def test_browser_click_forwards_normalized_coordinates(tmp_path):
+    crm = FakeCRM()
+    client = make_client(tmp_path, steps=[("say", "Hello.")], crm=crm)
+    with client.websocket_connect("/ws") as ws:
+        recv(ws, "ready")
+        ws.send_json({"type": "browser_click", "x": 0.5, "y": 0.25})
+        ws.send_json({"type": "end"})
+        recv(ws, "ended")
+    assert crm.page.mouse.clicks == [(640.0, 200.0)]

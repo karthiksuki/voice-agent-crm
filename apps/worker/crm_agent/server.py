@@ -30,6 +30,19 @@ log = logging.getLogger("crm_agent")
 STATIC_DIR = Path(__file__).parent / "static"
 
 
+def _resolve_web_dist() -> Path | None:
+    """Return the built React frontend directory if present."""
+    candidates = [
+        Path(os.environ["WEB_DIST_DIR"]) if os.environ.get("WEB_DIST_DIR") else None,
+        Path(__file__).resolve().parents[2].parent / "web" / "dist",
+        Path("/app/web_dist"),
+    ]
+    for path in candidates:
+        if path is not None and (path / "index.html").is_file():
+            return path
+    return None
+
+
 def create_app(
     settings: Settings,
     llm_factory: Callable[[], LLM],
@@ -37,10 +50,15 @@ def create_app(
 ) -> FastAPI:
     app = FastAPI(title="EspoCRM voice agent")
     pool = SeatPool(settings.max_seats)
+    web_dist = _resolve_web_dist()
+    if web_dist and (web_dist / "assets").is_dir():
+        app.mount("/assets", StaticFiles(directory=web_dist / "assets"), name="assets")
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
     @app.get("/")
     async def index() -> FileResponse:
+        if web_dist:
+            return FileResponse(web_dist / "index.html")
         return FileResponse(STATIC_DIR / "index.html")
 
     @app.get("/healthz")
@@ -114,6 +132,11 @@ def create_app(
                     turn_tasks.add(asyncio.create_task(_run_turn(ws, session, text)))
                 elif kind == "interrupt":
                     await ws.send_json(session.interrupt(message.get("spoken")))
+                elif kind == "browser_click":
+                    try:
+                        await session.click_viewport(message.get("x", 0), message.get("y", 0))
+                    except Exception:
+                        log.debug("browser_click ignored", exc_info=True)
                 elif kind == "end":
                     await ws.send_json({"type": "ended", "reason": "user"})
                     break

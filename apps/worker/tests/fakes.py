@@ -35,8 +35,20 @@ class ScriptedToolLLM:
         return LLMResponse(tool_calls=[ToolCall(name=name, args=resolved)])
 
 
+class FakeMouse:
+    def __init__(self) -> None:
+        self.clicks: list[tuple[float, float]] = []
+
+    async def click(self, x: float, y: float) -> None:
+        self.clicks.append((x, y))
+
+
 class FakePage:
     url = "https://demo.us.espocrm.com/#Contact/create"
+    viewport_size = {"width": 1280, "height": 800}
+
+    def __init__(self) -> None:
+        self.mouse = FakeMouse()
 
     async def screenshot(self, **kwargs) -> bytes:
         return b"\xff\xd8fake-jpeg"

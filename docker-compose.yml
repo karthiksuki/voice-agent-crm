@@ -1,13 +1,14 @@
 # Local or single-host run: docker compose up --build
 services:
   agent:
-    build: ./apps/worker
+    build: .
     ports:
       - "8000:8000"
     env_file:
       - path: .env   # GEMINI_API_KEY lives here; never commit it
         required: false
     environment:
+      PORT: 8000
       MAX_SEATS: ${MAX_SEATS:-2}
       IDLE_TIMEOUT_S: ${IDLE_TIMEOUT_S:-120}
       MAX_SESSION_S: ${MAX_SESSION_S:-600}
