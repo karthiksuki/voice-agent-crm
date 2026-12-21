@@ -34,7 +34,7 @@ def _resolve_web_dist() -> Path | None:
     """Return the built React frontend directory if present."""
     candidates = [
         Path(os.environ["WEB_DIST_DIR"]) if os.environ.get("WEB_DIST_DIR") else None,
-        Path(__file__).resolve().parents[2].parent / "web" / "dist",
+        Path(__file__).resolve().parents[2] / "web" / "dist",
         Path("/app/web_dist"),
     ]
     for path in candidates:
