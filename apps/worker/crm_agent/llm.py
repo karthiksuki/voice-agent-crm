@@ -32,6 +32,7 @@ class Message:
 
     role: str  # "user" | "model" | "tool"
     text: str | None = None
+    audio: tuple[bytes, str] | None = None  # (raw_bytes, mime_type) for native voice input
     tool_calls: list[ToolCall] = field(default_factory=list)
     tool_results: list[tuple[str, dict[str, Any]]] = field(default_factory=list)
     raw: Any = None
@@ -67,7 +68,15 @@ class GeminiLLM:
             if msg.raw is not None:
                 contents.append(msg.raw)
             elif msg.role == "user":
-                contents.append(t.Content(role="user", parts=[t.Part(text=msg.text or "")]))
+                parts = []
+                if msg.text:
+                    parts.append(t.Part(text=msg.text))
+                if msg.audio is not None:
+                    raw_audio, mime = msg.audio
+                    parts.append(t.Part.from_bytes(data=raw_audio, mime_type=mime))
+                if not parts:
+                    parts.append(t.Part(text=""))
+                contents.append(t.Content(role="user", parts=parts))
             elif msg.role == "model" and msg.tool_calls:
                 parts = [t.Part(function_call=t.FunctionCall(name=c.name, args=c.args)) for c in msg.tool_calls]
                 contents.append(t.Content(role="model", parts=parts))

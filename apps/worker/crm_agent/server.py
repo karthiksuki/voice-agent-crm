@@ -130,6 +130,21 @@ def create_app(
                         continue
                     await ws.send_json({"type": "transcript", "role": "user", "text": text})
                     turn_tasks.add(asyncio.create_task(_run_turn(ws, session, text)))
+                elif kind == "user_audio":
+                    raw_b64 = message.get("data")
+                    mime = str(message.get("mimeType") or "audio/webm").split(";")[0]
+                    if not raw_b64:
+                        continue
+                    try:
+                        raw_bytes = base64.b64decode(raw_b64)
+                    except Exception:
+                        continue
+                    if len(raw_bytes) < 400:
+                        continue
+                    await ws.send_json({"type": "transcript", "role": "user", "text": "🎤 Voice message"})
+                    turn_tasks.add(
+                        asyncio.create_task(_run_turn(ws, session, None, audio=(raw_bytes, mime)))
+                    )
                 elif kind == "interrupt":
                     await ws.send_json(session.interrupt(message.get("spoken")))
                 elif kind == "browser_click":
@@ -166,9 +181,15 @@ async def _client_said_end(ws: WebSocket, timeout: float) -> bool:
     return message.get("type") == "end"
 
 
-async def _run_turn(ws: WebSocket, session: LiveSession, text: str | None, greet: bool = False) -> None:
+async def _run_turn(
+    ws: WebSocket,
+    session: LiveSession,
+    text: str | None,
+    greet: bool = False,
+    audio: tuple[bytes, str] | None = None,
+) -> None:
     try:
-        payload = await session.speak(text, greet=greet)
+        payload = await session.speak(text, greet=greet, audio=audio)
         await ws.send_json(payload)
         await ws.send_json(session.state_message())
     except asyncio.CancelledError:

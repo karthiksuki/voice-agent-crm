@@ -218,8 +218,12 @@ class AgentSession:
         self.system = system
         self.messages: list[Message] = []
 
-    async def respond(self, user_text: str) -> AgentTurn:
-        self.messages.append(Message(role="user", text=user_text))
+    async def respond(
+        self,
+        user_text: str | None = None,
+        audio: tuple[bytes, str] | None = None,
+    ) -> AgentTurn:
+        self.messages.append(Message(role="user", text=user_text, audio=audio))
         trace: list[dict[str, Any]] = []
         for _ in range(self.MAX_TOOL_ROUNDS):
             response: LLMResponse = await self.llm.generate(self.system, self.messages, TOOL_SPECS)

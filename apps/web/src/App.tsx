@@ -41,34 +41,6 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { cn } from "@/lib/utils";
 import type { ChatItem, OrbState, ServerMessage, WorkflowState } from "@/types";
 
-interface SpeechRecognitionEventLike {
-  resultIndex: number;
-  results: ArrayLike<{
-    isFinal: boolean;
-    0: { transcript: string };
-  }>;
-}
-
-interface SpeechRecognitionLike {
-  continuous: boolean;
-  interimResults: boolean;
-  lang: string;
-  onresult: ((ev: SpeechRecognitionEventLike) => void) | null;
-  onend: (() => void) | null;
-  onerror: ((ev: { error: string }) => void) | null;
-  start(): void;
-  stop(): void;
-}
-
-type SpeechRecognitionCtor = new () => SpeechRecognitionLike;
-
-declare global {
-  interface Window {
-    SpeechRecognition?: SpeechRecognitionCtor;
-    webkitSpeechRecognition?: SpeechRecognitionCtor;
-  }
-}
-
 const EMPTY_WORKFLOW: WorkflowState = {
   workflow: null,
   phase: "idle",
@@ -100,8 +72,9 @@ export default function App() {
   const [pulseKey, setPulseKey] = useState(0);
   const [micActive, setMicActive] = useState(false);
   const [micSupported] = useState(
-    () => typeof window !== "undefined" && Boolean(window.SpeechRecognition || window.webkitSpeechRecognition)
+    () => typeof window !== "undefined" && Boolean(navigator.mediaDevices?.getUserMedia) && "MediaRecorder" in window
   );
+  const [micError, setMicError] = useState<string | null>(null);
   const [frameSrc, setFrameSrc] = useState<string | null>(null);
   const [crmUrl, setCrmUrl] = useState("https://demo.us.espocrm.com/");
   const [takeControl, setTakeControl] = useState(false);
@@ -112,11 +85,10 @@ export default function App() {
   const [sessionId, setSessionId] = useState<string | null>(null);
 
   const wsRef = useRef<WebSocket | null>(null);
-  const recRef = useRef<SpeechRecognitionLike | null>(null);
   const listeningRef = useRef(false);
   const speakingRef = useRef<{ text: string; spokenUpTo: number } | null>(null);
   const micLevelRef = useRef(0);
-  const stopMicMeterRef = useRef<(() => void) | null>(null);
+  const stopMicRef = useRef<(() => void) | null>(null);
   const chatEndRef = useRef<HTMLDivElement | null>(null);
   const frameImgRef = useRef<HTMLImageElement | null>(null);
 
@@ -185,100 +157,117 @@ export default function App() {
     [restingOrb]
   );
 
-  const startMicMeter = useCallback(async () => {
+  const stopListening = useCallback(() => {
+    listeningRef.current = false;
+    setMicActive(false);
+    stopMicRef.current?.();
+    stopMicRef.current = null;
+  }, []);
+
+  const startListening = useCallback(async () => {
+    if (!navigator.mediaDevices?.getUserMedia || !("MediaRecorder" in window)) {
+      setMicError("Microphone recording unavailable in this browser — use text input.");
+      return;
+    }
+    setMicError(null);
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      if (!listeningRef.current) {
-        stream.getTracks().forEach((t) => t.stop());
-        return;
-      }
       const ctx = new AudioContext();
       const analyser = ctx.createAnalyser();
       analyser.fftSize = 512;
       ctx.createMediaStreamSource(stream).connect(analyser);
       const buf = new Float32Array(analyser.fftSize);
+
+      const mimeType = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
+        ? "audio/webm;codecs=opus"
+        : MediaRecorder.isTypeSupported("audio/webm")
+          ? "audio/webm"
+          : "audio/ogg";
+
+      let recorder: MediaRecorder | null = null;
+      let chunks: Blob[] = [];
+      let speechStart = 0;
+      let lastLoud = 0;
       let raf = 0;
-      const sample = () => {
+      let closed = false;
+
+      const sendClip = (blob: Blob) => {
+        if (blob.size < 1200) return;
+        const reader = new FileReader();
+        reader.onloadend = () => {
+          const res = typeof reader.result === "string" ? reader.result : "";
+          const b64 = res.includes(",") ? res.split(",")[1] : res;
+          if (!b64) return;
+          sendWs({ type: "user_audio", data: b64, mimeType });
+          setOrbState("thinking");
+        };
+        reader.readAsDataURL(blob);
+      };
+
+      const loop = () => {
+        if (closed) return;
         analyser.getFloatTimeDomainData(buf);
         let sum = 0;
         for (const v of buf) sum += v * v;
-        micLevelRef.current = Math.min(1, Math.sqrt(sum / buf.length) * 6);
-        raf = requestAnimationFrame(sample);
+        const rms = Math.sqrt(sum / buf.length);
+        micLevelRef.current = Math.min(1, rms * 6);
+
+        const now = performance.now();
+        const isLoud = rms > 0.025;
+
+        if (isLoud) {
+          lastLoud = now;
+          if (speakingRef.current) triggerBargeIn();
+          if (!recorder && wsRef.current?.readyState === WebSocket.OPEN) {
+            chunks = [];
+            speechStart = now;
+            const mr = new MediaRecorder(stream, { mimeType });
+            mr.ondataavailable = (ev) => {
+              if (ev.data.size > 0) chunks.push(ev.data);
+            };
+            mr.onstop = () => {
+              const duration = performance.now() - speechStart;
+              const blob = new Blob(chunks, { type: mimeType });
+              chunks = [];
+              if (!closed && duration >= 350) sendClip(blob);
+            };
+            mr.start();
+            recorder = mr;
+          }
+        } else if (recorder && now - lastLoud > 1050) {
+          const mr = recorder;
+          recorder = null;
+          if (mr.state !== "inactive") mr.stop();
+        }
+        raf = requestAnimationFrame(loop);
       };
-      sample();
-      stopMicMeterRef.current = () => {
+
+      listeningRef.current = true;
+      setMicActive(true);
+      if (!speakingRef.current) setOrbState("listening");
+      loop();
+
+      stopMicRef.current = () => {
+        closed = true;
         cancelAnimationFrame(raf);
+        if (recorder && recorder.state !== "inactive") {
+          try {
+            recorder.stop();
+          } catch {
+            // ignore
+          }
+        }
         stream.getTracks().forEach((t) => t.stop());
         void ctx.close();
         micLevelRef.current = 0;
       };
-    } catch {
-      // Optional visual meter; Web Speech still works without AudioContext.
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Microphone permission denied";
+      setMicError(msg);
+      listeningRef.current = false;
+      setMicActive(false);
     }
-  }, []);
-
-  const stopListening = useCallback(() => {
-    listeningRef.current = false;
-    setMicActive(false);
-    try {
-      recRef.current?.stop();
-    } catch {
-      // ignore
-    }
-    recRef.current = null;
-    stopMicMeterRef.current?.();
-    stopMicMeterRef.current = null;
-  }, []);
-
-  const startListening = useCallback(() => {
-    const Ctor = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!Ctor) return;
-    const rec = new Ctor();
-    rec.continuous = true;
-    rec.interimResults = true;
-    rec.lang = "en-US";
-    rec.onresult = (event) => {
-      let interim = "";
-      for (let i = event.resultIndex; i < event.results.length; i++) {
-        const res = event.results[i];
-        const transcript = res[0].transcript.trim();
-        if (res.isFinal) {
-          if (!transcript) continue;
-          triggerBargeIn();
-          sendWs({ type: "user_text", text: transcript });
-          setOrbState("thinking");
-        } else {
-          interim += transcript;
-        }
-      }
-      if (interim && speakingRef.current) triggerBargeIn();
-    };
-    rec.onend = () => {
-      if (listeningRef.current) {
-        try {
-          rec.start();
-        } catch {
-          // ignore restart race
-        }
-      }
-    };
-    rec.onerror = (event) => {
-      if (event.error === "not-allowed" || event.error === "service-not-allowed") {
-        stopListening();
-        setOrbState("idle");
-      }
-    };
-    recRef.current = rec;
-    listeningRef.current = true;
-    setMicActive(true);
-    try {
-      rec.start();
-    } catch {
-      // ignore
-    }
-    if (!speakingRef.current) setOrbState("listening");
-    void startMicMeter();
-  }, [sendWs, startMicMeter, stopListening, triggerBargeIn]);
+  }, [sendWs, triggerBargeIn]);
 
   const teardown = useCallback(
     (openSummary = false) => {
@@ -378,7 +367,7 @@ export default function App() {
       setConnStatus("error");
       setStatusLabel("Connection error");
     };
-    if (micSupported) startListening();
+    if (micSupported) void startListening();
   };
 
   const endSession = () => {
@@ -631,7 +620,7 @@ export default function App() {
                       variant={micActive ? "secondary" : "outline"}
                       size="icon"
                       disabled={!active || !micSupported}
-                      onClick={() => (micActive ? stopListening() : startListening())}
+                      onClick={() => (micActive ? stopListening() : void startListening())}
                       aria-label={micActive ? "Mute microphone" : "Unmute microphone"}
                     >
                       {micActive ? <Mic className="h-4 w-4 text-emerald-400" /> : <MicOff className="h-4 w-4" />}
@@ -661,6 +650,12 @@ export default function App() {
                   <TooltipContent>Interrupt agent (barge-in)</TooltipContent>
                 </Tooltip>
               </div>
+
+              {micError && (
+                <p className="rounded-md border border-rose-500/30 bg-rose-500/10 px-2.5 py-1.5 text-[11px] text-rose-300">
+                  Mic error: {micError}
+                </p>
+              )}
 
               {connStatus === "connected" && !workflow.workflow && (
                 <div className="flex flex-wrap gap-1.5">

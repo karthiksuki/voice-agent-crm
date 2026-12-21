@@ -63,16 +63,26 @@ class LiveSession:
 
     # ---- turns -----------------------------------------------------------
 
-    async def speak(self, user_text: str | None, greet: bool = False) -> dict[str, Any]:
-        """Run one agent turn and return the message to send to the browser."""
+    async def speak(
+        self,
+        user_text: str | None = None,
+        greet: bool = False,
+        audio: tuple[bytes, str] | None = None,
+    ) -> dict[str, Any]:
+        """Run one agent turn (text or raw audio) and return the message to send to the browser."""
         async with self._lock:
-            prompt = GREETING_PROMPT if greet else (user_text or "")
-            if not greet:
+            if greet:
+                prompt: str | None = GREETING_PROMPT
+            elif audio is not None:
+                prompt = user_text or "Listen to the user's voice message and respond naturally."
+                self.transcript.append({"role": "user", "text": "(voice message)", "ts": time.time()})
+            else:
+                prompt = user_text or ""
                 self.transcript.append({"role": "user", "text": user_text, "ts": time.time()})
             if self._pending_note:
-                prompt = f"{self._pending_note}\n{prompt}"
+                prompt = f"{self._pending_note}\n{prompt or ''}".strip()
                 self._pending_note = None
-            turn = await self.agent.respond(prompt)
+            turn = await self.agent.respond(user_text=prompt, audio=audio)
             self.transcript.append({"role": "agent", "text": turn.text, "ts": time.time()})
             return {
                 "type": "agent_text",
