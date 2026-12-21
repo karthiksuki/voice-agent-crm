@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import re
-from typing import Any
+from typing import Any, Callable
 
 from playwright.async_api import Locator, Page, Playwright, async_playwright
 
@@ -23,6 +23,9 @@ ACTION_TIMEOUT_MS = 10_000
 DEFAULT_VISUAL_DELAY_S = 0.35
 # How long #main must stay unchanged before a view counts as rendered.
 RENDER_QUIET_S = 0.8
+
+# Called with the values on the page just before save; a string aborts the save.
+Guard = Callable[[dict[str, str]], "str | None"]
 
 _RECORD_ID_RE = re.compile(r"#(?P<entity>\w+)/view/(?P<id>[A-Za-z0-9]+)")
 
@@ -223,8 +226,13 @@ class EspoDriver:
         email: str | None = None,
         phone: str | None = None,
         description: str | None = None,
+        guard: Guard | None = None,
     ) -> ActionResult:
-        """Create a Contact through the form, save it, and read it back."""
+        """Create a Contact through the form, save it, and read it back.
+
+        ``guard`` receives the values as the page holds them *just before*
+        save. Returning a string aborts the save with that message.
+        """
         page = self._page()
         action = "create_contact"
         try:
@@ -238,13 +246,12 @@ class EspoDriver:
             if description:
                 await self._fill(page.locator('.field[data-name="description"] textarea'), description)
 
-            draft = {
-                "firstName": await self._read_value(page.locator('input[data-name="firstName"]')),
-                "lastName": await self._read_value(page.locator('input[data-name="lastName"]')),
-                "emailAddress": await self._read_value(page.locator('.field[data-name="emailAddress"] input')),
-                "phoneNumber": await self._read_value(page.locator('.field[data-name="phoneNumber"] input.phone-number')),
-                "description": await self._read_value(page.locator('.field[data-name="description"] textarea')),
-            }
+            draft = await self._read_contact_form()
+            if guard is not None:
+                problem = guard(draft)
+                if problem:
+                    return ActionResult(ok=False, action=action, url=page.url, before=draft,
+                                        error=problem)
 
             await self._click(page.locator('[data-action="save"]:visible').first)
             try:
@@ -281,6 +288,17 @@ class EspoDriver:
         except Exception as exc:  # surface any DOM/timeout problem to the agent
             return ActionResult(ok=False, action=action, url=page.url, error=str(exc))
 
+    async def _read_contact_form(self) -> dict[str, str]:
+        """Values currently in the Contact edit form, keyed like the workflow fields."""
+        page = self._page()
+        return {
+            "first_name": await self._read_value(page.locator('input[data-name="firstName"]')),
+            "last_name": await self._read_value(page.locator('input[data-name="lastName"]')),
+            "email": await self._read_value(page.locator('.field[data-name="emailAddress"] input')),
+            "phone": await self._read_value(page.locator('.field[data-name="phoneNumber"] input.phone-number')),
+            "description": await self._read_value(page.locator('.field[data-name="description"] textarea')),
+        }
+
     async def _read_contact_detail(self) -> dict[str, str]:
         """Read a saved Contact from view mode (what EspoCRM actually persisted)."""
         page = self._page()
@@ -315,7 +333,9 @@ class EspoDriver:
         await self.navigate(f"Opportunity/view/{record_id}", ready_selector=".detail")
         return await self._read_text(self._page().locator('.detail .field[data-name="stage"]'))
 
-    async def move_opportunity_stage(self, record_id: str, target_stage: str) -> ActionResult:
+    async def move_opportunity_stage(
+        self, record_id: str, target_stage: str, guard: Guard | None = None
+    ) -> ActionResult:
         """Open an opportunity, switch its stage via the form, save, and verify."""
         page = self._page()
         action = "move_opportunity_stage"
@@ -345,6 +365,15 @@ class EspoDriver:
                     before={"name": name, "stage": before_stage},
                     error=f"Unknown stage '{target_stage}'. Valid stages: {', '.join(options)}",
                 )
+
+            if guard is not None:
+                problem = guard({"target_stage": chosen})
+                if problem:
+                    await page.keyboard.press("Escape")
+                    return ActionResult(
+                        ok=False, action=action, record_id=record_id, url=page.url,
+                        before={"name": name, "stage": before_stage}, error=problem,
+                    )
 
             await self._click(page.locator(
                 f'.field[data-name="stage"] .selectize-dropdown .option[data-value="{chosen}"]'
