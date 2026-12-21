@@ -329,6 +329,22 @@ class EspoDriver:
                 break
         return ids
 
+    async def list_opportunity_cards(self, limit: int = 10) -> list[dict[str, str]]:
+        """Return ``[{"id", "name"}]`` for visible opportunities, so the agent can match spoken names."""
+        await self.navigate("Opportunity/list")
+        cards = await self._page().eval_on_selector_all(
+            'a[href^="#Opportunity/view/"]',
+            "els => els.map(e => ({href: e.getAttribute('href'), text: (e.innerText || '').trim()}))",
+        )
+        seen: dict[str, str] = {}
+        for card in cards:
+            record_id = parse_record_id(card["href"], "Opportunity")
+            if record_id and record_id not in seen:
+                seen[record_id] = card["text"].split("\n")[0].strip()
+            if len(seen) >= limit:
+                break
+        return [{"id": rid, "name": name} for rid, name in seen.items()]
+
     async def read_opportunity_stage(self, record_id: str) -> str:
         await self.navigate(f"Opportunity/view/{record_id}", ready_selector=".detail")
         return await self._read_text(self._page().locator('.detail .field[data-name="stage"]'))

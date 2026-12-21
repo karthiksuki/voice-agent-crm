@@ -5,6 +5,7 @@ description = "Browser driver and agent worker for the EspoCRM voice demo"
 requires-python = ">=3.12"
 dependencies = [
     "playwright>=1.47",
+    "google-genai>=1.0",
 ]
 
 [project.optional-dependencies]
