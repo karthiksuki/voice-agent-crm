@@ -180,3 +180,42 @@ def test_browser_click_forwards_normalized_coordinates(tmp_path):
         ws.send_json({"type": "end"})
         recv(ws, "ended")
     assert crm.page.mouse.clicks == [(640.0, 200.0)]
+
+
+def test_voice_clip_shows_the_words_heard_not_a_placeholder(tmp_path):
+    import base64
+
+    steps = [
+        ("say", "Hi there."),
+        ("tool", "record_user_words", {"text": "Create a contact for Ada"}),
+        ("tool", "start_workflow", {"workflow": "create_contact"}),
+        ("say", "Great, what is her last name?"),
+    ]
+    client = make_client(tmp_path, steps=steps)
+    audio = base64.b64encode(b"\x1a\x45\xdf\xa3" + b"0" * 1000).decode()
+    with client.websocket_connect("/ws") as ws:
+        recv(ws, "ready")
+        recv(ws, "agent_text")  # greeting
+        ws.send_json({"type": "user_audio", "data": audio, "mimeType": "audio/webm"})
+        transcript = recv(ws, "transcript")
+        assert transcript["text"] == "Create a contact for Ada"
+        assert "Voice message" not in transcript["text"]
+        reply = recv(ws, "agent_text")
+        assert reply["tools"] == ["record_user_words", "start_workflow"]
+        ws.send_json({"type": "end"})
+        recv(ws, "ended")
+
+
+def test_voice_clip_without_recorded_words_says_unclear(tmp_path):
+    import base64
+
+    client = make_client(tmp_path, steps=[("say", "Hi."), ("say", "Sorry, could you repeat that?")])
+    audio = base64.b64encode(b"\x1a\x45\xdf\xa3" + b"0" * 1000).decode()
+    with client.websocket_connect("/ws") as ws:
+        recv(ws, "ready")
+        recv(ws, "agent_text")
+        ws.send_json({"type": "user_audio", "data": audio, "mimeType": "audio/webm"})
+        assert recv(ws, "transcript")["text"] == "(couldn't make that out)"
+        recv(ws, "agent_text")
+        ws.send_json({"type": "end"})
+        recv(ws, "ended")

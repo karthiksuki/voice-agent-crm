@@ -18,6 +18,17 @@ docker compose up -d --build
 # Open http://localhost:8000
 ```
 
+## Free Public Deployment (Render, no card or VM)
+
+`render.yaml` is a Render Blueprint that builds the same Dockerfile on the free web plan, with HTTPS and `wss://` included.
+
+1. Push this repo to GitHub (branch `dev`).
+2. In Render: **New → Blueprint** → select the repo → branch `dev`.
+3. When prompted, set `GEMINI_API_KEY` (free key from AI Studio).
+4. Share the `https://espocrm-voice-agent.onrender.com`-style URL Render gives you.
+
+Notes: free instances sleep after 15 minutes idle (first load takes about a minute) and have about 512 MB RAM, so the blueprint runs one browser seat (`MAX_SEATS=1`).
+
 ## Free Always-On Deployment (Linux VM + Caddy Automatic HTTPS)
 
 Deploy to any **Always-Free Linux VM** (e.g., Oracle Cloud Always-Free 24 GB RAM ARM VM) with automatic free Let's Encrypt HTTPS + WebSockets via Caddy:

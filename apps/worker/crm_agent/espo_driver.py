@@ -18,8 +18,8 @@ from .overlay import OVERLAY_JS
 from .results import ActionResult
 
 BASE_URL = "https://demo.us.espocrm.com"
-NAV_TIMEOUT_MS = 20_000
-ACTION_TIMEOUT_MS = 10_000
+NAV_TIMEOUT_MS = 35_000
+ACTION_TIMEOUT_MS = 12_000
 # Pause after highlighting so a human can see what the agent is touching.
 DEFAULT_VISUAL_DELAY_S = 0.35
 # How long #main must stay unchanged before a view counts as rendered.
@@ -78,7 +78,7 @@ class EspoDriver:
     async def start(self) -> None:
         self._pw = await async_playwright().start()
         # Containers usually lack the user namespaces Chromium's sandbox needs.
-        args = ["--no-sandbox"] if os.environ.get("CHROMIUM_NO_SANDBOX") == "1" else []
+        args = ["--no-sandbox", "--disable-dev-shm-usage"] if os.environ.get("CHROMIUM_NO_SANDBOX") == "1" else []
         self._browser = await self._pw.chromium.launch(headless=self.headless, args=args)
         self._context = await self._browser.new_context(
             viewport={"width": 1280, "height": 800}
@@ -108,9 +108,20 @@ class EspoDriver:
 
     async def login(self) -> None:
         page = self._page()
-        await page.goto(self.base_url + "/", wait_until="domcontentloaded", timeout=NAV_TIMEOUT_MS)
-        # Wait for whichever screen renders first: login form or the app itself.
-        await page.wait_for_selector("#btn-login, #main", state="attached", timeout=NAV_TIMEOUT_MS)
+        last_exc: Exception | None = None
+        for attempt in range(2):
+            try:
+                await page.goto(self.base_url + "/", wait_until="domcontentloaded", timeout=NAV_TIMEOUT_MS)
+                # Wait for whichever screen renders first: login form or the app itself.
+                await page.wait_for_selector("#btn-login, #main", state="attached", timeout=NAV_TIMEOUT_MS)
+                last_exc = None
+                break
+            except Exception as exc:
+                last_exc = exc
+                if attempt == 0:
+                    await asyncio.sleep(1.5)
+        if last_exc is not None:
+            raise last_exc
         if await page.locator("#btn-login").count():
             if self.username:
                 await self._set_login_user(self.username)
@@ -335,15 +346,18 @@ class EspoDriver:
     async def list_opportunity_cards(self, limit: int = 10) -> list[dict[str, str]]:
         """Return ``[{"id", "name"}]`` for visible opportunities, so the agent can match spoken names."""
         await self.navigate("Opportunity/list")
-        cards = await self._page().eval_on_selector_all(
+        links = await self._page().eval_on_selector_all(
             'a[href^="#Opportunity/view/"]',
-            "els => els.map(e => ({href: e.getAttribute('href'), text: (e.innerText || '').trim()}))",
+            "els => els.map(e => ({href: e.getAttribute('href'), title: e.getAttribute('title') || '', text: (e.innerText || '').trim()}))",
         )
         seen: dict[str, str] = {}
-        for card in cards:
-            record_id = parse_record_id(card["href"], "Opportunity")
-            if record_id and record_id not in seen:
-                seen[record_id] = card["text"].split("\n")[0].strip()
+        for link in links:
+            record_id = parse_record_id(link["href"], "Opportunity")
+            # Kanban cards carry the name in the link title; the "View" action link has no name.
+            name = (link["title"] or link["text"]).strip()
+            if not record_id or not name or name.lower() == "view" or record_id in seen:
+                continue
+            seen[record_id] = name
             if len(seen) >= limit:
                 break
         return [{"id": rid, "name": name} for rid, name in seen.items()]

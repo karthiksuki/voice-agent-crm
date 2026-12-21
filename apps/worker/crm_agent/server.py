@@ -141,7 +141,6 @@ def create_app(
                         continue
                     if len(raw_bytes) < 400:
                         continue
-                    await ws.send_json({"type": "transcript", "role": "user", "text": "🎤 Voice message"})
                     turn_tasks.add(
                         asyncio.create_task(_run_turn(ws, session, None, audio=(raw_bytes, mime)))
                     )
@@ -190,6 +189,10 @@ async def _run_turn(
 ) -> None:
     try:
         payload = await session.speak(text, greet=greet, audio=audio)
+        if audio is not None:
+            # Show the words Gemini actually heard, not a placeholder.
+            heard = payload.get("heard") or "(couldn't make that out)"
+            await ws.send_json({"type": "transcript", "role": "user", "text": heard})
         await ws.send_json(payload)
         await ws.send_json(session.state_message())
     except asyncio.CancelledError:

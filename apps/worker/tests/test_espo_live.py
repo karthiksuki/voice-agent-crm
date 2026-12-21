@@ -68,3 +68,13 @@ async def test_unknown_stage_is_rejected_without_saving():
         assert result.saved is False
         assert "Valid stages" in (result.error or "")
         assert await driver.read_opportunity_stage(record_id) == before
+
+
+async def test_opportunity_cards_have_real_names_not_view_links():
+    async with EspoDriver(visual_delay_s=0) as driver:
+        cards = await driver.list_opportunity_cards(limit=5)
+    assert len(cards) >= 2, "demo should show several opportunities"
+    names = [c["name"] for c in cards]
+    assert all(name.lower() != "view" for name in names), names
+    assert len(set(names)) == len(names), f"names should be distinct: {names}"
+    assert all(c["id"] and c["name"] for c in cards)

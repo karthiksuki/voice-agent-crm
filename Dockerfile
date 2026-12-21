@@ -1,4 +1,4 @@
-# Multi-stage build for Hugging Face Spaces (Docker SDK, port 7860) and local Docker Compose.
+# Multi-stage build for Render (PORT injected), the Caddy VM stack, and local Docker Compose.
 
 # Stage 1: Build React + shadcn/ui + Three.js production bundle
 FROM node:22-slim AS web-builder
