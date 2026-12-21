@@ -6,7 +6,7 @@ No network: the SDK client is replaced with a stub that records the request.
 from types import SimpleNamespace
 
 from crm_agent.agent import SYSTEM_PROMPT, TOOL_SPECS
-from crm_agent.llm import GeminiLLM, Message, ToolCall
+from crm_agent.llm import DEFAULT_GEMINI_MODEL, GeminiLLM, Message, ToolCall
 
 
 class _StubModels:
@@ -35,7 +35,7 @@ async def test_request_declares_every_tool_with_schema():
     declared = {d.name for d in config.tools[0].function_declarations}
     assert declared == {spec["name"] for spec in TOOL_SPECS}
     assert config.system_instruction == SYSTEM_PROMPT
-    assert stub.request["model"] == "gemini-2.5-flash"
+    assert stub.request["model"] == DEFAULT_GEMINI_MODEL
 
 
 async def test_history_is_converted_to_sdk_contents():
