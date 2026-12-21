@@ -1,51 +1,57 @@
 # EspoCRM Voice Agent
 
-A voice-driven AI agent that operates [EspoCRM's public demo](https://demo.us.espocrm.com/) live through a real browser.
+A small voice app that drives the public EspoCRM demo in a real browser. You can ask it to create a contact or move an opportunity to another stage. It reads the page back after it saves, so you can see that the change stuck.
 
-## What it does
-- **Talk to it:** Universal browser voice capture (`MediaRecorder` + Web Audio VAD → native Gemini audio) with a Three.js 3D presence orb (`UnrealBloomPass` + real-time mic reactivity) and a `shadcn/ui` Voice Studio interface.
-- **Complete the task:** Supports **Create & Verify Contact** and **Move Opportunity Pipeline Stage**, reading values back from the live DOM to verify persistence.
-- **Interrupt it:** True barge-in cancels in-flight speech and browser work, invalidates prior confirmation tokens on any edit, and answers *"What did you just do?"* strictly from the grounded Audit Ledger.
-- **Take Control:** Evaluators can toggle **Take Control** to click directly inside the live streamed EspoCRM browser and inspect saved records.
+Live demo: https://espocrm-voice-agent.onrender.com/
 
-## Local Run
+The free Render instance sleeps after 15 minutes with no traffic. The first open after that takes about a minute.
+
+## Run it on your machine
+
+You need Docker and a free Gemini key from https://aistudio.google.com.
 
 ```bash
 cp .env.example .env
-# Add your free GEMINI_API_KEY from https://aistudio.google.com
-
-docker compose up -d --build
-# Open http://localhost:8000
 ```
 
-## Free Public Deployment (Render, no card or VM)
+Put the key in `.env` as `GEMINI_API_KEY`, then:
 
-`render.yaml` is a Render Blueprint that builds the same Dockerfile on the free web plan, with HTTPS and `wss://` included.
+```bash
+docker compose up -d --build
+```
 
-1. Push this repo to GitHub (branch `dev`).
-2. In Render: **New → Blueprint** → select the repo → branch `dev`.
-3. When prompted, set `GEMINI_API_KEY` (free key from AI Studio).
-4. Share the URL Render gives you.
+Open http://localhost:8000. Talk, or type. If you start speaking while it is talking, it stops and listens. The Take Control switch lets you click the CRM view yourself.
 
-**Live demo:** https://espocrm-voice-agent.onrender.com/
+## Put it on Render
 
-Notes: free instances sleep after 15 minutes idle (first load takes about a minute) and have about 512 MB RAM, so the blueprint runs one browser seat (`MAX_SEATS=1`).
+`render.yaml` is the blueprint. In the Render dashboard, choose New, then Blueprint, and point it at this repo. Set `GEMINI_API_KEY` when it asks for the env var.
 
-## Free Always-On Deployment (Linux VM + Caddy Automatic HTTPS)
+The free instance has about 512 MB of RAM, so the blueprint keeps a single browser open (`MAX_SEATS=1`).
 
-Deploy to any **Always-Free Linux VM** (e.g., Oracle Cloud Always-Free 24 GB RAM ARM VM) with automatic free Let's Encrypt HTTPS + WebSockets via Caddy:
+The one that is already up: https://espocrm-voice-agent.onrender.com/
 
-1. Open ports **80** and **443** in your VM firewall / security list.
-2. Clone the repo and create `.env`:
-   ```bash
-   git clone -b dev https://github.com/karthiksuki/voice-agent-crm.git
-   cd voice-agent-crm
-   cp .env.example .env
-   # Set GEMINI_API_KEY and DOMAIN=<your-domain-or-VM-IP.sslip.io>
-   ```
-   > **Tip (no domain needed):** If your VM's public IP is `203.0.113.10`, set `DOMAIN=203.0.113.10.sslip.io` — `sslip.io` resolves it for free and Caddy automatically provisions a valid Let's Encrypt HTTPS certificate.
-3. Launch the production stack:
-   ```bash
-   docker compose -f docker-compose.prod.yml up -d --build
-   ```
-4. Share `https://<your-domain-or-VM-IP.sslip.io>` — HTTPS and `wss://` WebSockets work out of the box for Chrome/Firefox/Edge microphone permissions.
+## Put it on a Linux VM
+
+Use this if you want it to stay awake. Any small Linux VM works. Open ports 80 and 443.
+
+```bash
+git clone https://github.com/karthiksuki/voice-agent-crm.git
+cd voice-agent-crm
+cp .env.example .env
+```
+
+In `.env`, set `GEMINI_API_KEY` and `DOMAIN`. If you do not have a domain, use the VM's public IP with sslip.io, for example `203.0.113.10.sslip.io`. Caddy requests a Let's Encrypt certificate for that name.
+
+```bash
+docker compose -f docker-compose.prod.yml up -d --build
+```
+
+Then share `https://` plus the domain you set.
+
+## Using it
+
+Create a contact by giving a first and last name. It fills the form, repeats the values, and saves after you say yes.
+
+Move an opportunity by naming it and the stage you want. It picks the record from the list it can see, changes the stage, and checks the record afterward.
+
+The Audit tab is the list of what it actually did in the session. Questions like "what did you just do?" are answered from that list.
